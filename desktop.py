@@ -169,7 +169,11 @@ def main():
         toggle(rail,n,planner,True)
     label(rail,"OPTIONAL REVIEW",9)
     toggle(rail,"Cursor · next build",cursor)
-    btn(row(rail,pady=10),"Open history",lambda:os.startfile(runs))
+    def archive():
+        from cloud_ui import window
+        window(w,next((n for n,v in selected.items() if v.get()),"Codex 1"),HOME)
+    btn(row(rail,pady=5),"Cloud & history",archive)
+
     body=tk.Frame(w,bg=BG,padx=20,pady=14)
     body.pack(fill="both",expand=True)
     top=row(body)
@@ -241,6 +245,7 @@ def main():
             saved.update(project=project.get(),check=command,primary=names[0])
             prefs.write_text(json.dumps(saved),encoding="utf8")
             active=Mission(project.get(),brief,names,args,events.put,planner=plan,cursor=review,chat=ask)
+            active.current_prompt=text
             if review:
                 cursor.set(False)
             busy=True

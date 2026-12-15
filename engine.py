@@ -125,6 +125,12 @@ class Mission:
     def run(self):
         self.folder.mkdir(parents=True)
         try:
+            source=("Ask" if self.chat else "Build")+" · "+", ".join(
+                ([self.planner] if self.planner and not self.chat else [])+
+                (self.team[:1] if self.chat else self.team)+(["Cursor"] if self.cursor and not self.chat else []))
+            prompt=getattr(self,"current_prompt",self.goal)
+            (self.folder/"record.json").write_text(json.dumps(dict(source=source,prompt=prompt)),encoding="utf8")
+            self.log("You\n"+prompt)
             self.execute()
         except Exception as e:
             self.stop.set()
@@ -153,11 +159,8 @@ class Mission:
         sha=git(self.root,"rev-parse","HEAD")
         (self.folder/"mission.json").write_text(json.dumps(dict(root=str(self.root),
             goal=self.goal,team=self.team,check=self.check,base=sha,planner=self.planner,cursor=self.cursor,chat=self.chat),indent=2),encoding="utf8")
-        self.log("BASE  /  "+sha+"\n"+self.goal)
+        self.log("BASE  /  "+sha)
         lead=self.team[0]
-        if self.chat:
-            self.ask(lead,self.root,"Answer the question in read-only mode. Do not edit anything.")
-            return
         self.guard()
         git(self.folder,"clone","--no-local","--depth=1","--single-branch","--no-tags",
             "--",str(self.root),str(self.result))
