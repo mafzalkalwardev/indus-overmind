@@ -89,3 +89,14 @@ class Accounts(unittest.TestCase):
             ui.main()
         if failures:
             raise failures[0]
+
+    @unittest.skipUnless(os.name=="nt","Windows command shim")
+    def test_windows_cli_with_spaces(self):
+        folder=self.home/"CLI tools"
+        folder.mkdir()
+        shim=folder/"codex.cmd"
+        shim.write_text('@echo off\nif not "%1 %2"=="login status" exit /b 2\n'
+                        'if not exist "%CODEX_HOME%\\config.toml" exit /b 3\n'
+                        'echo Logged in using ChatGPT 1>&2\nexit /b 0\n')
+        with patch.object(a,"executable",return_value=str(shim)):
+            self.assertTrue(a.status("Codex 1")[0])

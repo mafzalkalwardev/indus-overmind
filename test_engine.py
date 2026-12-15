@@ -86,7 +86,7 @@ class Tests(unittest.TestCase):
         self.m.ask=Mock(return_value="reply")
         self.m.run()
         self.m.ask.assert_called_once()
-        self.assertEqual(self.m.ask.call_args.args[:2],("Codex 1",self.root))
+        self.assertEqual(self.m.ask.call_args.args[:2],("Codex 1",self.root.resolve()))
         self.assertFalse(self.m.result.exists())
 
     def test_single_codex(self):
