@@ -1,0 +1,59 @@
+name: Private Windows release
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v
+      - run: python demo.py
+      - run: python -m pip install pyinstaller
+      - run: python -m PyInstaller --onefile --windowed --name IndusOvermind desktop.py
+      - name: Verify desktop starts and package
+        shell: pwsh
+        run: |
+          $app = Start-Process .\dist\IndusOvermind.exe -PassThru
+          try {
+            $seen = $false
+            foreach ($i in 1..30) {
+              Start-Sleep -Seconds 1
+              if ($app.HasExited) { throw 'Desktop exited during launch' }
+              if (Get-Process IndusOvermind | Where-Object { $_.MainWindowTitle -eq 'INDUS OVERMIND' }) { $seen = $true; break }
+            }
+            if (!$seen) { throw 'Desktop window was not detected' }
+          } finally {
+            Get-Process IndusOvermind -ErrorAction SilentlyContinue | Stop-Process -Force
+          }
+          Compress-Archive -Path dist/IndusOvermind.exe,LICENSE.md,README.md -DestinationPath IndusOvermind-Windows.zip
+          $hash = (Get-FileHash IndusOvermind-Windows.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  IndusOvermind-Windows.zip" | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            IndusOvermind-Windows.zip
+            SHA256SUMS.txt
+            CHANGELOG.md
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+      - run: sha256sum -c SHA256SUMS.txt
+      - name: Publish private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 IndusOvermind-Windows.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title v0.1.0 --notes-file CHANGELOG.md
