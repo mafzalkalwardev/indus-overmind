@@ -88,12 +88,13 @@ def window(parent,primary,home=HOME):
             try:
                 store=Archive(home)
                 result=fn(store)
-                q.put((True,result))
+                outcome=(True,result)
             except Exception as e:
-                q.put((False,str(e)))
+                outcome=(False,str(e))
             finally:
                 if store:
                     store.db.close()
+            q.put(outcome)
         threading.Thread(target=worker,daemon=True).start()
     def poll():
         nonlocal working
@@ -199,8 +200,11 @@ def window(parent,primary,home=HOME):
         if working:
             note.set("Wait for the current operation before closing.")
             return
-        db.db.close()
         w.destroy()
+    def release(event):
+        if event.widget is w:
+            db.db.close()
+    w.bind("<Destroy>",release,add="+")
     w.protocol("WM_DELETE_WINDOW",close)
     begin(lambda store:store.index_runs() or "History loaded · Search by provider, profile or message.")
     poll()

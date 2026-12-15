@@ -78,6 +78,7 @@ class HistoryTests(unittest.TestCase):
             tabs=next(x for x in panel.winfo_children() if isinstance(x,cloud_ui.ttk.Notebook))
             self.assertEqual(len(tabs.tabs()),2)
             tabs.select(1)
-            root.update()
+            panel.after(500,panel.destroy)
+            root.wait_window(panel)
         finally:
             root.destroy()
