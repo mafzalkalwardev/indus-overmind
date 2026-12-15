@@ -2,7 +2,8 @@
 import json, os, queue, threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from engine import HOME, Mission, FLEET, executable, login, status
+from engine import Mission
+from accounts import HOME, FLEET, INSTALL, executable, login, status
 
 BG,RAIL,PANEL,FG,DIM,MINT="#191b20","#101216","#282c33","#f1f3f7","#adb5c2","#71e4c2"
 
@@ -26,7 +27,7 @@ def main():
     planner=tk.StringVar(value="Off")
     mode=tk.StringVar(value="Ask")
     cursor=tk.BooleanVar()
-    selected={n:tk.BooleanVar(value=n=="Codex 1") for n in FLEET if n.startswith("Codex")}
+    selected={n:tk.BooleanVar(value=n==saved.get("primary","Codex 1")) for n in FLEET if n.startswith("Codex")}
     events=queue.Queue()
     active=None
     history=[]
@@ -63,37 +64,96 @@ def main():
         feed.delete("1.0","end")
         feed.configure(state="disabled")
         prompt.delete("1.0","end")
-        show("OVERMIND","What would you like to work on?\nAsk about your code or switch to Build to create a tested patch.")
+        show("OVERMIND","What would you like to work on?\n\nOpen Accounts to connect Codex. Ask a question here, or open a project and choose Build.")
         return True
-    def accounts():
-        dialog=tk.Toplevel(w,bg=BG)
-        dialog.title("Accounts")
-        dialog.transient(w)
-        label(dialog,"   Accounts",15,FG)
-        label(dialog,"   Sign in one profile at a time, then check its status.   ")
-        def connect(n):
-            try:
-                login(n)
-            except Exception as e:
-                messagebox.showerror(n,str(e),parent=dialog)
-        def inspect(n):
-            try:
-                info=status(n)
-            except Exception as e:
-                info=str(e)
-            events.put((n,info))
-        for n in FLEET:
-            bar=row(dialog,padx=14,pady=4)
-            try:
-                cli=executable(n)
-                btn(bar,"Check",lambda n=n:threading.Thread(target=inspect,args=(n,),daemon=True).start(),side="right")
-                btn(bar,"Sign in",lambda n=n:connect(n),side="right")
-            except RuntimeError:
-                tk.Label(bar,text="CLI missing",bg=BG,fg=DIM).pack(side="right")
-            label(bar,n,10,FG)
-        label(dialog,"   Install missing CLIs and reopen this panel.   ",9)
-        btn(row(dialog,pady=10),"Done",dialog.destroy,True,"right")
+    panel=None
+    checking=set()
+    signing=None
+    account_labels={}
+    def use(n):
+        if busy:
+            return
+        if n in selected:
+            for key,var in selected.items():
+                var.set(key==n)
+            saved["primary"]=n
+            prefs.write_text(json.dumps(saved),encoding="utf8")
+            state.configure(text=n+" selected · Ask or Build")
+        elif n=="Cursor":
+            cursor.set(True)
+        else:
+            planner.set(n)
+        panel.destroy()
 
+    def inspect(n):
+        if n in checking or n==signing:
+            return
+        checking.add(n)
+        account_labels[n].configure(text="Checking…",fg=DIM)
+        def run():
+            try:
+                ok,info=status(n)
+            except Exception as e:
+                ok,info=False,str(e)
+            events.put(("status",n,ok,info))
+        threading.Thread(target=run,daemon=True).start()
+
+    def connect(n,device=False):
+        nonlocal signing
+        if signing or busy:
+            messagebox.showinfo("Accounts","Finish the current sign-in or mission first.",parent=panel)
+            return
+        if n in checking:
+            return
+        try:
+            cli=executable(n)
+            note=("Use the link and one-time code in the new Codex window. Keep the code private."
+                  if device else "Complete sign-in in the new terminal or browser. Keep the terminal open.")
+            if not messagebox.askokcancel("Connect "+n,cli+"\n\n"+note+
+                "\n\nVerify the correct account in your browser. Use a subscription login.",parent=panel):
+                return
+            proc=login(n,device)
+            signing=n
+            account_labels[n].configure(text="Waiting for provider…",fg=MINT)
+            def wait():
+                events.put(("login",n,proc.wait()))
+            threading.Thread(target=wait,daemon=True).start()
+        except Exception as e:
+            messagebox.showerror(n,str(e),parent=panel)
+
+    def accounts():
+        nonlocal panel
+        if panel and panel.winfo_exists():
+            panel.lift()
+            return
+        panel=tk.Toplevel(w,bg=BG)
+        panel.title("OVERMIND  /  Accounts")
+        panel.transient(w)
+        label(panel,"   Connect accounts",15,FG)
+        label(panel,"   Already signed in with the Codex CLI? Check Codex local, then click Use.",10)
+        label(panel,"   Each numbered profile has a separate login. Use Device code if browser login fails.",9)
+        for n in FLEET:
+            bar=row(panel,padx=12,pady=4)
+            tk.Label(bar,text=n,width=14,anchor="w",bg=BG,fg=FG).pack(side="left")
+            line=account_labels[n]=tk.Label(bar,text="Not checked",width=24,anchor="w",bg=BG,fg=DIM)
+            line.pack(side="left")
+            try:
+                executable(n)
+                btn(bar,"Use",lambda n=n:use(n),side="right")
+                btn(bar,"Check",lambda n=n:inspect(n),side="right")
+                if n in selected:
+                    btn(bar,"Device code",lambda n=n:connect(n,True),side="right")
+                btn(bar,"Sign in",lambda n=n:connect(n),side="right")
+                if signing==n:
+                    line.configure(text="Waiting for provider…")
+            except RuntimeError:
+                line.configure(text="CLI missing",fg="#f5b66e")
+                btn(bar,"Setup help",lambda n=n:messagebox.showinfo(n,INSTALL[FLEET[n]],parent=panel),side="right")
+        label(panel,"   Check verifies CLI sign-in only. Confirm your email in the provider window.",9)
+        btn(row(panel,pady=8),"Done",panel.destroy,True,"right")
+        for n in selected:
+            if selected[n].get():
+                inspect(n)
     rail=tk.Frame(w,bg=RAIL,padx=15,pady=16)
     rail.pack(side="left",fill="y")
     label(rail,"◉   INDUS",10,MINT)
@@ -114,6 +174,7 @@ def main():
     body.pack(fill="both",expand=True)
     top=row(body)
     btn(top,"Open project",choose)
+    btn(top,"Clear",lambda:reset() and project.set(""))
     tk.Entry(top,textvariable=project,state="readonly",readonlybackground=BG,bd=0,
              fg=DIM).pack(side="left",fill="x",expand=True,padx=7)
     btn(top,"Open run",lambda:active and active.folder.exists() and os.startfile(active.folder),side="right")
@@ -156,8 +217,10 @@ def main():
             ask=mode.get()=="Ask"
             names=[n for n,v in selected.items() if v.get()]
             text=prompt.get("1.0","end").strip()
-            if not names or not project.get() or not text:
-                raise ValueError("Open a Git project, select Codex and type a message.")
+            if signing:
+                raise ValueError("Finish signing in first.")
+            if not names or (not ask and not project.get()) or not text:
+                raise ValueError("Select Codex and type a message. Build also needs a Git project.")
             if ask:
                 names=names[:1]
             plan=None if ask or planner.get()=="Off" else planner.get()
@@ -171,11 +234,12 @@ def main():
                 raise ValueError("Enter a test command.")
             brief=("\n".join(history)[-3500:]+"\nCurrent request: "+text) if history else text
             if not messagebox.askokcancel(mode.get()+" with "+", ".join(used),
-                project.get()+"\n\n"+("Read-only question" if ask else "Test: "+json.dumps(args))+
+                (project.get() or "General chat · no project")+"\n\n"+("Read-only question" if ask else "Test: "+json.dumps(args))+
                 "\n\nSelected providers can receive project code and recent chat context. "
                 "CLI usage may cost money. Only run trusted projects and commands."):
                 return
-            prefs.write_text(json.dumps(dict(project=project.get(),check=command)),encoding="utf8")
+            saved.update(project=project.get(),check=command,primary=names[0])
+            prefs.write_text(json.dumps(saved),encoding="utf8")
             active=Mission(project.get(),brief,names,args,events.put,planner=plan,cursor=review,chat=ask)
             if review:
                 cursor.set(False)
@@ -186,6 +250,12 @@ def main():
             prompt.delete("1.0","end")
             def work():
                 try:
+                    for name in used:
+                        active.guard()
+                        ok,detail=status(name)
+                        if not ok:
+                            events.put(("connect",name,detail,text))
+                            return
                     active.run()
                     events.put(("finish",text))
                 except Exception as e:
@@ -197,12 +267,34 @@ def main():
     btn(actions,"Stop",lambda:active and active.stop.set(),side="right")
     prompt.bind("<Return>",lambda e:(launch(),"break")[1] if not e.state&1 else None)
     def poll():
-        nonlocal busy
+        nonlocal busy,signing
         while not events.empty():
             item=events.get()
             if isinstance(item,str):
                 if not item.startswith("BASE  /"):
                     show("OVERMIND",item)
+            elif item[0]=="login":
+                _,n,code=item
+                signing=None
+                accounts()
+                if code:
+                    messagebox.showwarning(n,"Login exited with code "+str(code)+
+                        (". Try Device code, or update Codex." if n in selected else ". Check your CLI installation."),parent=panel)
+                inspect(n)
+            elif item[0]=="status":
+                _,n,ok,info=item
+                checking.discard(n)
+                if panel and panel.winfo_exists():
+                    account_labels[n].configure(text=info if len(info)<25 else "Check failed",fg=MINT if ok else "#f5b66e")
+                    if not ok and len(info)>=25:
+                        messagebox.showwarning(n,info,parent=panel)
+            elif item[0]=="connect":
+                busy=False
+                send.configure(state="normal")
+                prompt.insert("1.0",item[3]+"\n" if prompt.get("1.0","end").strip() else item[3])
+                state.configure(text=item[1]+" needs sign-in")
+                show("OVERMIND",item[1]+" · "+item[2]+" · Open Accounts to sign in, then resend.")
+                accounts()
             elif item[0] in ("finish","error"):
                 busy=False
                 send.configure(state="normal")

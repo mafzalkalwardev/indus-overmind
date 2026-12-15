@@ -3,47 +3,7 @@ import json, os, shutil, signal, subprocess as sp, threading, time, uuid
 import stat
 from pathlib import Path
 
-HOME = Path(os.getenv("LOCALAPPDATA", Path.home())) / "IndusOvermind"
-FLEET = {**{f"Codex {i}":"codex" for i in range(1,5)},
-         "Claude Pro":"claude", "Claude Ultra":"claude", "Cursor":"agent"}
-WIN = os.name == "nt"
-
-def environment(name=""):
-    env = {k:v for k,v in os.environ.items() if not k.upper().endswith(
-        ("_API_KEY","_AUTH_TOKEN","_ACCESS_TOKEN")) and k.upper() not in
-        ("GH_TOKEN","GITHUB_TOKEN","CODEX_HOME","CLAUDE_CONFIG_DIR","CLAUDECODE")}
-    env.update(GIT_TERMINAL_PROMPT="0", PYTHONUTF8="1")
-    if name and name != "Cursor":
-        folder = HOME / "profiles" / name.replace(" ","")
-        folder.mkdir(parents=True,exist_ok=True)
-        if name.startswith("Codex"):
-            env["CODEX_HOME"] = str(folder)
-            config = folder/"config.toml"
-            if not config.exists():
-                config.write_text('cli_auth_credentials_store = "file"\n')
-        else:
-            env["CLAUDE_CONFIG_DIR"] = str(folder)
-    return env
-
-def executable(name):
-    for cmd in (["cursor-agent","agent"] if name=="Cursor" else [FLEET[name]]):
-        path = shutil.which(cmd)
-        if path:
-            return path
-    raise RuntimeError(name+" CLI missing from PATH")
-
-def login(name):
-    HOME.mkdir(parents=True,exist_ok=True)
-    cmd = [executable(name)] + (["auth","login"] if name.startswith("Claude") else ["login"])
-    sp.Popen(cmd,env=environment(name),cwd=HOME,
-             creationflags=sp.CREATE_NEW_CONSOLE if WIN else 0)
-
-def status(name):
-    args={"codex":["login","status"],"claude":["auth","status","--text"],"agent":["status"]}
-    r=sp.run([executable(name),*args[FLEET[name]]],cwd=HOME,env=environment(name),
-             capture_output=True,timeout=15,encoding="utf8",errors="replace",
-             creationflags=sp.CREATE_NO_WINDOW if WIN else 0)
-    return (r.stdout or r.stderr or "No status returned").strip()[:500]
+from accounts import HOME, FLEET, WIN, command, environment
 
 def git(path,*args):
     r=sp.run(["git","-c","user.name=Overmind","-c","user.email=local@overmind.invalid",
@@ -56,7 +16,7 @@ def git(path,*args):
 
 class Mission:
     def __init__(self,root,goal,team,check,emit,base=HOME,planner=None,cursor=False,chat=False):
-        self.root=Path(root).resolve()
+        self.root=Path(root).resolve() if root else None
         self.goal=goal.strip()
         self.team=team
         self.planner=planner
@@ -130,7 +90,7 @@ class Mission:
                 "\n"+instruction)
         tool=FLEET[name]
         if tool=="codex":
-            args=["exec","--sandbox","workspace-write" if edit else "read-only","-"]
+            args=["exec",*(["--skip-git-repo-check"] if self.chat else []),"--sandbox","workspace-write" if edit else "read-only","-"]
         elif tool=="claude":
             args=["-p","--permission-mode","plan","--tools","Read,Glob,Grep"]
         else:
@@ -140,7 +100,7 @@ class Mission:
             with request.open("x",encoding="utf8") as f:
                 f.write(prompt)
         try:
-            code,out,err=self.process([executable(name),*args],path,name,
+            code,out,err=self.process(command(name,*args),path,name,
                                       "" if tool=="agent" else prompt)
         finally:
             if tool=="agent":
@@ -176,6 +136,14 @@ class Mission:
             raise ValueError("Only Codex can implement. Choose one optional Claude planner.")
         if not self.team or not self.goal or (not self.check and not self.chat):
             raise ValueError("Select agents, specify a mission and a test command")
+        if self.chat:
+            path=self.root or self.folder
+            if not path.is_dir():
+                raise ValueError("Project folder not found. Choose another folder or use Clear.")
+            self.ask(self.team[0],path,"Answer the question in read-only mode. Do not edit anything.")
+            return
+        if not self.root:
+            raise ValueError("Select a Git project for Build")
         if self.folder.is_relative_to(self.root):
             raise ValueError("Choose a project outside the app data directory")
         if Path(git(self.root,"rev-parse","--show-toplevel")).resolve()!=self.root:
