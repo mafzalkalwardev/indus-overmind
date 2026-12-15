@@ -5,3 +5,8 @@ build/
 *.spec
 .env*
 *.zip
+
+node_modules/
+!.env.example
+.next/
+graphify-out/

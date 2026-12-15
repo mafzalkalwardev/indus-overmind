@@ -6,9 +6,9 @@ live: private Windows distribution
 
 - [x] 0 intake — done
 - [x] 1 docs — done
-- [ ] 2 github
-- [ ] 3 issues
-- [ ] 4 backend
+- [x] 2 github — done (private)
+- [x] 3 issues — done (#1, #2, #3 and #4)
+- [x] 4 backend — done
 - [x] 5 frontend — skipped (web only)
 - [ ] 6 review
 - [ ] 7 media

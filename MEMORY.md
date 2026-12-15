@@ -7,5 +7,6 @@
 ## Stack
 Python and Tk keep the installer small. SQLite provides local search without a server. Git prepares a single shallow checkout.
 
+- Keep the existing Python CLI adapters and Tk to avoid a second runtime. Node is optional for developer scripts.
 ## Paid later
 No paid service provisioned. Signing certificates and extra provider usage require a separate owner decision.
