@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"README.md").write_text("Offline exercise")
     git(root,"add",".")
     git(root,"commit","-m","demo")
-    demo=Fake(root,"Offline simulation",["a","b"],[sys.executable,"-c",
-        "from pathlib import Path; assert all(Path(n).exists() for n in ('a','b','fixed'))"],print)
+    demo=Fake(root,"Offline simulation",["Codex 1","Codex 2"],[sys.executable,"-c",
+        "from pathlib import Path; assert all(Path(n).exists() for n in ('Codex 1','Codex 2','fixed'))"],print)
     demo.run()
     print("Simulated agents. Real Git integration and test retry.\n",demo.folder)

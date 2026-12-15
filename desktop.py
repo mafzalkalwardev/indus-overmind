@@ -1,155 +1,230 @@
+"""Lightweight native desktop client."""
+import json, os, queue, threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
-import json, os, queue, threading
-from engine import HOME, Mission, FLEET, executable, login
+from engine import HOME, Mission, FLEET, executable, login, status
 
-BG, CARD, INK, MUTE, GREEN="#0a111c","#131f30","#edf6fc","#9db0c8","#59e6c6"
+BG,RAIL,PANEL,FG,DIM,MINT="#191b20","#101216","#282c33","#f1f3f7","#adb5c2","#71e4c2"
+
 def main():
-    HOME.mkdir(exist_ok=True,parents=True)
-    (HOME/"runs").mkdir(exist_ok=True)
+    HOME.mkdir(parents=True,exist_ok=True)
+    runs=HOME/"runs"
+    runs.mkdir(exist_ok=True)
+    prefs=HOME/"preferences.json"
+    try:
+        saved=json.loads(prefs.read_text(encoding="utf8"))
+    except (OSError,ValueError):
+        saved={}
     w=tk.Tk()
-    w.title("INDUS OVERMIND    /    Mission control")
-    w.geometry("1090x755")
-    w.minsize(930,680)
+    w.title("INDUS OVERMIND")
+    w.geometry("1030x690")
+    w.minsize(790,565)
     w.configure(bg=BG)
     w.option_add("*Font","{Segoe UI} 10")
-    def label(parent,text,size=10,color=MUTE):
-        tk.Label(parent,text=text,font=("Segoe UI",size,"bold"),bg=parent["bg"],
-                 fg=color).pack(anchor="w",pady=4)
-    def button(parent,text,fn,side="left",accent=False):
-        b=tk.Button(parent,text=text,command=fn,relief="flat",bd=0,cursor="hand2",
-                    bg=GREEN if accent else "#23364e",fg=BG if accent else INK,
-                    padx=12,pady=6,activebackground=GREEN)
-        b.pack(side=side,padx=3)
-        return b
-    def row(parent):
-        f=tk.Frame(parent,bg=parent["bg"])
-        f.pack(fill="x",pady=4)
-        return f
-    def field(parent):
-        e=tk.Entry(parent,bg=CARD,fg=INK,insertbackground=GREEN,bd=0)
-        e.pack(side="left",fill="x",expand=True,ipady=8)
-        return e
-    rail=tk.Frame(w,bg=CARD,padx=18,pady=20)
-    rail.pack(side="left",fill="y")
-    label(rail,"◉   I N D U S",12,GREEN)
-    label(rail,"OVERMIND",21,INK)
-    label(rail,"Many minds. One mission.")
-    label(rail,"\n01    /    SELECT AGENTS",10,GREEN)
-    selected={}
-    def connect(name):
-        try:
-            login(name)
-        except Exception as e:
-            messagebox.showerror("Login",str(e))
-    for name in FLEET:
-        bar=row(rail)
-        var=selected[name]=tk.BooleanVar()
-        try:
-            executable(name)
-            available=True
-        except RuntimeError:
-            available=False
-        tk.Checkbutton(bar,text=name,variable=var,selectcolor=BG,fg=INK,bg=CARD,
-          activebackground=CARD,activeforeground=GREEN,state="normal" if available else "disabled"
-          ).pack(side="left")
-        if available:
-            button(bar,"Sign in",lambda n=name:connect(n),"right")
-        else:
-            label(bar,"CLI missing",9)
-    label(rail,"\nFirst selected agent plans.\nLast agent reviews.\nRestart after installing CLIs.",9)
-    button(row(rail),"Mission history",lambda:os.startfile(HOME/"runs"))
-    body=tk.Frame(w,bg=BG,padx=24,pady=18)
-    body.pack(fill="both",expand=True)
-    label(body,"Mission control",22,INK)
-    label(body,"02    /    GIT PROJECT",10,GREEN)
-    bar=row(body)
-    project=field(bar)
-    def fill(e,s):
-        e.delete(0,"end")
-        e.insert(0,s)
-    def browse():
-        p=filedialog.askdirectory()
-        if p:
-            fill(project,p)
-    button(bar,"Browse",browse)
-    label(body,"03    /    OBJECTIVE",10,GREEN)
-    goal=tk.Text(body,height=5,bg=CARD,fg=INK,insertbackground=GREEN,wrap="word",
-                 padx=12,pady=10,bd=0,width=50)
-    goal.pack(fill="x")
-    label(body,"Test command as a JSON list   ·   Runs in the candidate clone")
-    check=field(row(body))
-    fill(check,'["python", "-m", "unittest", "discover", "-v"]')
-    controls=row(body)
+    project=tk.StringVar(value=saved.get("project",""))
+    check=tk.StringVar(value=saved.get("check","python -m unittest discover -v"))
+    planner=tk.StringVar(value="Off")
+    mode=tk.StringVar(value="Ask")
+    cursor=tk.BooleanVar()
+    selected={n:tk.BooleanVar(value=n=="Codex 1") for n in FLEET if n.startswith("Codex")}
     events=queue.Queue()
     active=None
-    def restore():
-        path=filedialog.askopenfilename(initialdir=HOME/"runs",filetypes=[("Mission","mission.json")])
-        if path:
+    history=[]
+    busy=False
+
+    def row(parent,color=None,**opts):
+        f=tk.Frame(parent,bg=color or parent["bg"])
+        f.pack(fill="x",**opts)
+        return f
+    def label(parent,text,size=10,color=DIM):
+        t=tk.Label(parent,text=text,font=("Segoe UI",size,"bold"),bg=parent["bg"],fg=color)
+        t.pack(anchor="w",pady=3)
+        return t
+    def btn(parent,title,fn,accent=False,side="left"):
+        b=tk.Button(parent,text=title,command=fn,bg=MINT if accent else PANEL,
+            relief="flat",bd=0,padx=9,pady=5,fg=RAIL if accent else FG,
+            activebackground=MINT,activeforeground=RAIL,cursor="hand2")
+        b.pack(side=side,padx=2)
+        return b
+    def toggle(parent,name,var,radio=False):
+        opts=dict(text=name,variable=var,selectcolor=PANEL,bg=RAIL,fg=FG,
+                  activebackground=RAIL,activeforeground=MINT,anchor="w")
+        t=tk.Radiobutton(parent,value=name,**opts) if radio else tk.Checkbutton(parent,**opts)
+        t.pack(fill="x")
+    def choose():
+        path=filedialog.askdirectory()
+        if path and path!=project.get() and reset():
+            project.set(path)
+    def reset():
+        if busy:
+            return False
+        history.clear()
+        feed.configure(state="normal")
+        feed.delete("1.0","end")
+        feed.configure(state="disabled")
+        prompt.delete("1.0","end")
+        show("OVERMIND","What would you like to work on?\nAsk about your code or switch to Build to create a tested patch.")
+        return True
+    def accounts():
+        dialog=tk.Toplevel(w,bg=BG)
+        dialog.title("Accounts")
+        dialog.transient(w)
+        label(dialog,"   Accounts",15,FG)
+        label(dialog,"   Sign in one profile at a time, then check its status.   ")
+        def connect(n):
             try:
-                with open(path,encoding="utf8") as f:
-                    data=json.load(f)
-                fill(project,data["root"])
-                fill(check,json.dumps(data["check"]))
-                goal.delete("1.0","end")
-                goal.insert("1.0",data["goal"])
+                login(n)
             except Exception as e:
-                messagebox.showerror("Restore",str(e))
+                messagebox.showerror(n,str(e),parent=dialog)
+        def inspect(n):
+            try:
+                info=status(n)
+            except Exception as e:
+                info=str(e)
+            events.put((n,info))
+        for n in FLEET:
+            bar=row(dialog,padx=14,pady=4)
+            try:
+                cli=executable(n)
+                btn(bar,"Check",lambda n=n:threading.Thread(target=inspect,args=(n,),daemon=True).start(),side="right")
+                btn(bar,"Sign in",lambda n=n:connect(n),side="right")
+            except RuntimeError:
+                tk.Label(bar,text="CLI missing",bg=BG,fg=DIM).pack(side="right")
+            label(bar,n,10,FG)
+        label(dialog,"   Install missing CLIs and reopen this panel.   ",9)
+        btn(row(dialog,pady=10),"Done",dialog.destroy,True,"right")
+
+    rail=tk.Frame(w,bg=RAIL,padx=15,pady=16)
+    rail.pack(side="left",fill="y")
+    label(rail,"◉   INDUS",10,MINT)
+    label(rail,"OVERMIND",17,FG)
+    bar=row(rail,pady=9)
+    btn(bar,"＋ New chat",reset)
+    btn(bar,"Accounts",accounts)
+    label(rail,"CODEX   /   IN ORDER",9)
+    for n,v in selected.items():
+        toggle(rail,n,v)
+    label(rail,"PLANNING ONLY",9)
+    for n in ("Off","Claude Pro","Claude Ultra"):
+        toggle(rail,n,planner,True)
+    label(rail,"OPTIONAL REVIEW",9)
+    toggle(rail,"Cursor · next build",cursor)
+    btn(row(rail,pady=10),"Open history",lambda:os.startfile(runs))
+    body=tk.Frame(w,bg=BG,padx=20,pady=14)
+    body.pack(fill="both",expand=True)
+    top=row(body)
+    btn(top,"Open project",choose)
+    tk.Entry(top,textvariable=project,state="readonly",readonlybackground=BG,bd=0,
+             fg=DIM).pack(side="left",fill="x",expand=True,padx=7)
+    btn(top,"Open run",lambda:active and active.folder.exists() and os.startfile(active.folder),side="right")
+    state=label(body,"Ready  ·  One agent at a time",9,MINT)
+    composer=row(body,PANEL,side="bottom",pady=5)
+    actions=row(composer,side="bottom",padx=8,pady=8)
+    testbar=tk.Frame(composer,bg=PANEL)
+    tk.Label(testbar,text="Test",bg=PANEL,fg=DIM).pack(side="left")
+    tk.Entry(testbar,textvariable=check,bg=BG,fg=FG,insertbackground=MINT,
+             relief="flat").pack(side="left",expand=True,fill="x",ipady=4,padx=8)
+    prompt=tk.Text(composer,height=3,width=30,bg=PANEL,fg=FG,insertbackground=MINT,
+                   padx=13,pady=10,bd=0,wrap="word",font=("Segoe UI",11))
+    prompt.pack(fill="x")
+    feed=tk.Text(body,bg=BG,fg=FG,wrap="word",height=6,width=30,bd=0,
+                 padx=8,pady=12,spacing2=4,font=("Segoe UI",11),state="disabled")
+    feed.pack(fill="both",expand=True)
+    for name,color in (("YOU",DIM),("OVERMIND",MINT)):
+        feed.tag_configure(name,foreground=color,font=("Segoe UI",9,"bold"))
+    def show(who,msg):
+        feed.configure(state="normal")
+        feed.insert("end",who+"\n",who)
+        feed.insert("end",msg+"\n\n")
+        if int(feed.index("end").split(".")[0])>650:
+            feed.delete("1.0","end-600lines")
+        feed.configure(state="disabled")
+        feed.see("end")
+    def change():
+        if mode.get()=="Build":
+            testbar.pack(fill="x",padx=10)
+        else:
+            testbar.pack_forget()
+    for n in ("Ask","Build"):
+        tk.Radiobutton(actions,text=n,value=n,variable=mode,command=change,bg=PANEL,
+            fg=FG,selectcolor=BG,activebackground=PANEL,activeforeground=MINT).pack(side="left")
     def launch():
-        nonlocal active
+        nonlocal active,busy
+        if busy:
+            return
         try:
-            args=json.loads(check.get())
+            ask=mode.get()=="Ask"
             names=[n for n,v in selected.items() if v.get()]
-            text=goal.get("1.0","end").strip()
+            text=prompt.get("1.0","end").strip()
             if not names or not project.get() or not text:
-                raise ValueError("Choose agents, project and objective.")
-            if not isinstance(args,list) or not args or not all(isinstance(x,str) for x in args) or not args[0]:
-                raise ValueError("Provide a JSON list of command arguments.")
-            for n in names:
+                raise ValueError("Open a Git project, select Codex and type a message.")
+            if ask:
+                names=names[:1]
+            plan=None if ask or planner.get()=="Off" else planner.get()
+            review=not ask and cursor.get()
+            used=([plan] if plan else [])+names+(["Cursor"] if review else [])
+            for n in used:
                 executable(n)
-            if not messagebox.askokcancel("Authorize mission",
-                "Selected providers may receive code and peer reports. CLI usage may incur fees. "
-                "Agents and tests can run local code. Use a trusted repository in an isolated environment.\n\n"+
-                ", ".join(names)+"\n"+project.get()+"\n"+json.dumps(args)):
+            command=check.get().strip()
+            args=[] if ask else (json.loads(command) if command.startswith("[") else command.split())
+            if not ask and (not isinstance(args,list) or not args or not all(isinstance(a,str) for a in args) or not args[0]):
+                raise ValueError("Enter a test command.")
+            brief=("\n".join(history)[-3500:]+"\nCurrent request: "+text) if history else text
+            if not messagebox.askokcancel(mode.get()+" with "+", ".join(used),
+                project.get()+"\n\n"+("Read-only question" if ask else "Test: "+json.dumps(args))+
+                "\n\nSelected providers can receive project code and recent chat context. "
+                "CLI usage may cost money. Only run trusted projects and commands."):
                 return
-            active=Mission(project.get(),text,names,args,events.put)
-            run.config(state="disabled")
-            feed.delete("1.0","end")
+            prefs.write_text(json.dumps(dict(project=project.get(),check=command)),encoding="utf8")
+            active=Mission(project.get(),brief,names,args,events.put,planner=plan,cursor=review,chat=ask)
+            if review:
+                cursor.set(False)
+            busy=True
+            send.configure(state="disabled")
+            state.configure(text="Working   ·   "+" → ".join(used))
+            show("YOU",text)
+            prompt.delete("1.0","end")
             def work():
                 try:
                     active.run()
+                    events.put(("finish",text))
                 except Exception as e:
-                    events.put("Ended: "+str(e))
-                finally:
-                    events.put(None)
+                    events.put(("error",str(e)))
             threading.Thread(target=work,daemon=True).start()
         except Exception as e:
-            messagebox.showerror("Mission",str(e))
-    run=button(controls,"Launch mission",launch,accent=True)
-    button(controls,"Stop",lambda:active and active.stop.set())
-    button(controls,"Load brief",restore)
-    button(controls,"Open run",lambda:active and os.startfile(active.folder))
-    label(body,"04    /    ACTIVITY",10,GREEN)
-    feed=tk.Text(body,bg=CARD,fg=INK,wrap="word",font=("Consolas",10),
-                 bd=0,padx=12,pady=10,width=50,height=8)
-    feed.pack(fill="both",expand=True)
-    feed.insert("end","Ready. Sign in through each installed CLI, then select your team.\n")
+            messagebox.showerror("Overmind",str(e))
+    send=btn(actions,"Send  ↑",launch,True,"right")
+    btn(actions,"Stop",lambda:active and active.stop.set(),side="right")
+    prompt.bind("<Return>",lambda e:(launch(),"break")[1] if not e.state&1 else None)
     def poll():
+        nonlocal busy
         while not events.empty():
-            msg=events.get()
-            if msg is None:
-                run.config(state="normal")
+            item=events.get()
+            if isinstance(item,str):
+                if not item.startswith("BASE  /"):
+                    show("OVERMIND",item)
+            elif item[0] in ("finish","error"):
+                busy=False
+                send.configure(state="normal")
+                if item[0]=="finish":
+                    history.append("User: "+item[1]+"\nResponse: "+active.answer[-1800:])
+                    del history[:-3]
+                    state.configure(text="Ready" if active.chat else "Tests passed  ·  Open run to review the patch")
+                else:
+                    state.configure(text="Stopped  ·  Check the activity above")
+                    show("OVERMIND",item[1])
             else:
-                feed.insert("end",msg+"\n\n")
-                feed.see("end")
-        w.after(120,poll)
+                messagebox.showinfo(*item)
+        w.after(180,poll)
     def close():
-        if str(run["state"])=="disabled":
+        if busy:
             active.stop.set()
             w.after(350,close)
         else:
             w.destroy()
     w.protocol("WM_DELETE_WINDOW",close)
+    reset()
+    prompt.focus_set()
     poll()
     w.mainloop()
 

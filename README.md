@@ -1,25 +1,26 @@
 # INDUS OVERMIND
-Many Minds. One Mission. | Windows desktop alpha
+Lightweight desktop alpha for Windows. Python 3.12 with Tk, Git for Windows, and at least one working Codex CLI are needed. No extra GUI packages, background server or local model.
 
-## First launch
-Extract to a new directory. Install Python 3.12 with Tk and the Python launcher, plus Git for Windows. Double-click Demo.cmd for a simulation using two scripted workers. The first verification deliberately fails. Repair should succeed and produce review.patch. Start.cmd opens the desktop app. No Python packages are required to run from source.
+## Start
+Close any old instance. Run git pull --ff-only in your clone, then double-click Start.cmd. Demo.cmd exercises Git and a simulated test repair without using an AI provider.
 
-To publish from a fresh extraction if the remote has not been created, install GitHub CLI and run Publish.cmd as the intended account. This creates a private mafzalkalwardev/indus-overmind repository. For an unsigned EXE, manually run Windows desktop from GitHub Actions and download the build artifact. Check your Actions allowance first.
+## Connect
+Open Accounts. For Codex 1 click Sign in, choose ChatGPT, verify the intended browser account and finish. Click Check. Repeat separately for Codex 2 through 4. If the browser keeps selecting the same session, use the sign-in link from the CLI in the intended browser profile. Check may report only authentication state, not email or plan. Verify the identity in the provider login screen. For Claude Pro and Ultra use the two separate Sign in buttons with Claude subscription login. Cursor uses the default cursor-agent or agent CLI login. Verify agent on PATH actually belongs to Cursor. A desktop app alone is insufficient. Install missing official CLI tools and restart Overmind. CLI versions, OS credential stores and provider rules can affect profile separation. If accounts overlap, use only one until resolved.
 
-## Connecting
-Install the official Codex, Claude Code and/or Cursor agent CLI on PATH. Restart the app. Sign in separately via each Sign in button, completing the provider's own login window. Confirm identities with each CLI before using multiple profiles. Codex uses distinct CODEX_HOME directories with file credential storage, Claude uses CLAUDE_CONFIG_DIR, Cursor uses the default cursor-agent or agent executable. Verify that executable is the intended provider. Windows shims, OS credential stores and CLI versions may affect profile isolation. A checkbox means executable found, not authenticated. If two profiles share a login, use one only.
+Profiles use %LOCALAPPDATA%\IndusOvermind\profiles with CODEX_HOME or CLAUDE_CONFIG_DIR. Never upload this folder. Codex credentials are stored as files. Cursor uses its own credential store. The app does not combine quotas or automatically rotate accounts. Disable paid overages in each provider before use. Check the terms for noninteractive CLI use on your plan. No billing guarantees.
 
-Start with a disposable clean committed project, one agent and a narrow goal such as “Add a test for the empty input case and document it.” Choose a real test command for that project as a JSON argument array. Example ["python","-m","unittest","discover","-v"]. Use an absolute interpreter path if needed. No shell expansion. Clones do not copy ignored dependencies or local settings. Prepare dependencies outside the repo. Inspect test output and coverage yourself.
+## Use
+Choose Open project and select the root of a trusted local Git repository. Enter sends and Shift+Enter adds a line. New chat clears recent context. The last three successful turns contribute up to 3500 characters, including cross-provider context. Open history shows local run records.
 
-Select available agents. The first plans a JSON task per worker. Workers see the same plan and work concurrently in independent clones. The last agent reviews integrated changes and worker summaries. The lead can address review findings and gets one test repair attempt. Nonzero exits, bad plans and conflicts stop automation. Stop requests cancellation of running CLI/test trees. Git operations may finish before cancellation. Load brief reloads an old goal and command for a new run. Select accounts again. It does not resume processes.
+* Ask sends a read-only question to the first checked Codex only. No checkout is created.
+* Build requires a clean committed repository. Use one Codex for minimum usage. Check additional profiles for sequential contributions. With multiple workers, the first Codex plans and reviews unless you explicitly select alternatives. One optional Claude plans only. Cursor is off unless requested for a single review. Cursor requires support for -p --mode ask. No automatic fallback on provider errors.
+* Choose a real test command in Build. Use simple space-separated arguments or a JSON list for paths containing spaces. For example ["python","-m","unittest","discover","-v"]. Shell syntax is unsupported. Dependencies must be available outside the shallow checkout. One test repair is allowed. Review test coverage yourself.
+* Open run after a successful build. Inspect review.patch, then use git apply --check "C:\path\to\review.patch" and git apply "C:\path\to\review.patch" from the original repository if approved. Apply before starting another build that relies on previous edits. No automatic push or deployment.
 
-## Review
-Open run shows the original mission, log, workers, candidate and on success a patch. Read the diff and review tests. From the original repository, use git apply --check "C:\path\to\review.patch" and only after review git apply "C:\path\to\review.patch". Recheck the base revision before applying. Nothing is automatically deployed.
+## Resource use and trust
+Only one inference call runs at a time. Build uses one shallow clone without full history. A successful run removes its scratch checkout after patch validation, including ignored build products. Failed builds keep their candidate for recovery. Review old run folders under %LOCALAPPDATA%\IndusOvermind\runs and remove only those no longer needed. The previous alpha can leave several full copies per run. Logs, patches and CLI caches still use disk. The last 64 KiB per output stream is captured. Stop requests cancellation of active CLI/test processes. Git operations may finish first.
 
-## Trust and cost
-Only run in an isolated Windows user or VM with trusted repositories and a backup. Clones separate edits but provide no OS sandbox. CLI permissions, project settings, tools and tests may execute code with your privileges. Do not expose production credentials. Providers receive prompts, project content and peer findings. Agent instructions are not security controls. Disable extra usage, paid fallback and billing at each provider before launch. No direct API client or automatic account rotation is included. Provider settings can still incur charges.
+Only run trusted projects in an isolated environment. Git clones are not an OS sandbox. CLIs and tests can run code under your Windows account and send project data to providers. Keep secrets out of prompts and projects. History and code are stored locally in plaintext.
 
-%LOCALAPPDATA%\IndusOvermind contains sensitive local profiles, plaintext history, command output and full project clones. Protect this directory, never publish it and remove old runs manually. Logs may include sensitive output. Use provider logout before retiring a profile.
-
-## Validation scope
-python -m unittest -v runs local Git integration tests with simulated AI responses. Live accounts, Windows UI, EXE packaging, subscription limits and Cursor write permissions require separate verification. No quota dashboard, chat history import, continuous agent chat, automatic crash resume, encrypted shared memory, OS sandbox, voice or VPS deployment is included.
+## Tests
+python -m unittest -v runs Git and simulated routing tests. The manual Windows desktop workflow builds an unsigned EXE. Real provider accounts and Windows behavior require separate validation.
