@@ -20,3 +20,6 @@ Distribute the unsigned EXE only to authorized repository members via GitHub Act
 
 ## Environment
 See .env.example for inherited variables. No dotenv loader is used. Data lives under %LOCALAPPDATA%\IndusOvermind. Removing a journal does not remove its indexed text. Protect inactive account directories too.
+
+## Private release
+[Windows v0.1.0](https://github.com/mafzalkalwardev/indus-overmind/releases/tag/v0.1.0) contains IndusOvermind-Windows.zip and SHA256SUMS.txt. In PowerShell run Get-FileHash .\IndusOvermind-Windows.zip -Algorithm SHA256 and compare against the supplied digest. For the next release bump the tag, version and changelog first. Run Private Windows release from main. The workflow deliberately fails if the tag already exists.
