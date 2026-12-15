@@ -1,7 +1,8 @@
 """Lightweight native desktop client."""
 import json, os, queue, threading
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
+from accounts import clean_email, profile_dir, NUMBERED, identity, duplicate, candidate, activate, scan_numbered
 from engine import Mission
 from accounts import HOME, FLEET, INSTALL, executable, login, status
 
@@ -70,6 +71,20 @@ def main():
     checking=set()
     signing=None
     account_labels={}
+    identities={}
+    summaries={}
+    scan_lock=threading.Lock()
+    def repaint():
+        if not panel or not panel.winfo_exists():
+            return
+        for n,line in account_labels.items():
+            if n in checking or n==signing or n not in summaries:
+                continue
+            ok,detail=summaries[n]
+            email=identities.get(n,"")
+            match=duplicate(n,email,identities)
+            line.configure(text=(email or detail)+("  ·  Same as "+match if match else ""),
+                           fg=MINT if ok and not match else "#f5b66e")
     def use(n):
         if busy:
             return
@@ -92,10 +107,12 @@ def main():
         account_labels[n].configure(text="Checking…",fg=DIM)
         def run():
             try:
-                ok,info=status(n)
+                with scan_lock:
+                    ok,info=status(n)
+                    email=identity(n) if ok else ""
             except Exception as e:
-                ok,info=False,str(e)
-            events.put(("status",n,ok,info))
+                ok,info,email=False,str(e),""
+            events.put(("status",n,ok,info,email))
         threading.Thread(target=run,daemon=True).start()
 
     def connect(n,device=False):
@@ -112,11 +129,47 @@ def main():
             if not messagebox.askokcancel("Connect "+n,cli+"\n\n"+note+
                 "\n\nVerify the correct account in your browser. Use a subscription login.",parent=panel):
                 return
-            proc=login(n,device)
+            expected=""
+            folder=None
+            if n in NUMBERED:
+                expected=simpledialog.askstring("Verify "+n,
+                    "Current: "+(identities.get(n) or "unknown or signed out")+
+                    "\nWhich ChatGPT email should be in "+n+"?\nUse the exact sign-in email. This check stays on this PC.",
+                    parent=panel)
+                if not expected or not expected.strip():
+                    return
+                if not clean_email(expected):
+                    messagebox.showwarning(n,"Enter the exact email address for this slot.",parent=panel)
+                    return
+                for other in NUMBERED:
+                    if other!=n and identities.get(other,"").casefold()==expected.strip().casefold():
+                        messagebox.showwarning(n,"That email is already in "+other+". Choose a different email.",parent=panel)
+                        return
+                folder=candidate(n)
+            proc=login(n,device,folder)
             signing=n
             account_labels[n].configure(text="Waiting for provider…",fg=MINT)
             def wait():
-                events.put(("login",n,proc.wait()))
+                error=""
+                try:
+                    if proc.wait():
+                        raise ValueError("Login did not complete. Try Device code or update the CLI.")
+                    if folder:
+                        with scan_lock:
+                            actual=identity(n,folder)
+                            if not actual or actual.casefold()!=expected.strip().casefold():
+                                raise ValueError("Provider returned "+(actual or "no email")+
+                                    ". Original slot unchanged. Try Device code in a separate browser profile.")
+                            activate(n,folder,expected,actual,scan_numbered(n))
+                except Exception as e:
+                    error=str(e)
+                    if folder and folder.is_dir() and profile_dir(n)!=folder:
+                        import shutil
+                        try:
+                            shutil.rmtree(folder)
+                        except OSError:
+                            error+=" Temporary profile remains at "+str(folder)
+                events.put(("login",n,error))
             threading.Thread(target=wait,daemon=True).start()
         except Exception as e:
             messagebox.showerror(n,str(e),parent=panel)
@@ -130,12 +183,12 @@ def main():
         panel.title("OVERMIND  /  Accounts")
         panel.transient(w)
         label(panel,"   Connect accounts",15,FG)
-        label(panel,"   Already signed in with the Codex CLI? Check Codex local, then click Use.",10)
-        label(panel,"   Each numbered profile has a separate login. Use Device code if browser login fails.",9)
+        label(panel,"   Codex local mirrors your usual CLI login. Use slots 1–4 for four distinct accounts.",10)
+        label(panel,"   Wait for the email checks. To fix a repeated slot, click Device code on that row.",9)
         for n in FLEET:
             bar=row(panel,padx=12,pady=4)
             tk.Label(bar,text=n,width=14,anchor="w",bg=BG,fg=FG).pack(side="left")
-            line=account_labels[n]=tk.Label(bar,text="Not checked",width=24,anchor="w",bg=BG,fg=DIM)
+            line=account_labels[n]=tk.Label(bar,text="Not checked",width=41,wraplength=300,justify="left",anchor="w",bg=BG,fg=DIM)
             line.pack(side="left")
             try:
                 executable(n)
@@ -149,10 +202,10 @@ def main():
             except RuntimeError:
                 line.configure(text="CLI missing",fg="#f5b66e")
                 btn(bar,"Setup help",lambda n=n:messagebox.showinfo(n,INSTALL[FLEET[n]],parent=panel),side="right")
-        label(panel,"   Check verifies CLI sign-in only. Confirm your email in the provider window.",9)
+        label(panel,"   Matching emails are highlighted. If no email is shown, identity is unverified.",9)
         btn(row(panel,pady=8),"Done",panel.destroy,True,"right")
-        for n in selected:
-            if selected[n].get():
+        for n in FLEET:
+            if account_labels[n]["text"]!="CLI missing":
                 inspect(n)
     rail=tk.Frame(w,bg=RAIL,padx=15,pady=16)
     rail.pack(side="left",fill="y")
@@ -255,12 +308,21 @@ def main():
             prompt.delete("1.0","end")
             def work():
                 try:
+                    verified={}
                     for name in used:
                         active.guard()
                         ok,detail=status(name)
                         if not ok:
                             events.put(("connect",name,detail,text))
                             return
+                        if name in names and len(names)>1:
+                            email=identity(name)
+                            same=duplicate(name,email,verified)
+                            if not email or same:
+                                reason="Same account as "+same if same else "Cannot verify email. Select one Codex profile."
+                                events.put(("connect",name,reason,text))
+                                return
+                            verified[name]=email
                     active.run()
                     events.put(("finish",text))
                 except Exception as e:
@@ -281,26 +343,24 @@ def main():
                 if not item.startswith("BASE  /"):
                     show("OVERMIND",item)
             elif item[0]=="login":
-                _,n,code=item
+                _,n,error=item
                 signing=None
                 accounts()
-                if code:
-                    messagebox.showwarning(n,"Login exited with code "+str(code)+
-                        (". Try Device code, or update Codex." if n in selected else ". Check your CLI installation."),parent=panel)
+                if error:
+                    messagebox.showwarning(n,error,parent=panel)
                 inspect(n)
             elif item[0]=="status":
-                _,n,ok,info=item
+                _,n,ok,info,email=item
                 checking.discard(n)
-                if panel and panel.winfo_exists():
-                    account_labels[n].configure(text=info if len(info)<25 else "Check failed",fg=MINT if ok else "#f5b66e")
-                    if not ok and len(info)>=25:
-                        messagebox.showwarning(n,info,parent=panel)
+                summaries[n]=(ok,info)
+                identities[n]=email
+                repaint()
             elif item[0]=="connect":
                 busy=False
                 send.configure(state="normal")
                 prompt.insert("1.0",item[3]+"\n" if prompt.get("1.0","end").strip() else item[3])
-                state.configure(text=item[1]+" needs sign-in")
-                show("OVERMIND",item[1]+" · "+item[2]+" · Open Accounts to sign in, then resend.")
+                state.configure(text=item[1]+" · check account selection")
+                show("OVERMIND",item[1]+" · "+item[2]+" · Check the account selection, then resend.")
                 accounts()
             elif item[0] in ("finish","error"):
                 busy=False

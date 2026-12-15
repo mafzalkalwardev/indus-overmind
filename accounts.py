@@ -1,5 +1,8 @@
 """Provider CLI adapters. Passwords, links and device codes stay in provider UI."""
 import os
+import json
+import threading
+import uuid
 from pathlib import Path
 import re
 import shutil
@@ -17,7 +20,41 @@ INSTALL = {
     "agent":"Install a compatible Cursor CLI providing cursor-agent or agent on Windows. The editor alone is insufficient."
 }
 
-def environment(name=""):
+NUMBERED=tuple(n for n in FLEET if FLEET[n]=="codex" and n!=LOCAL)
+_probe_lock=threading.Lock()
+
+def profile_dir(name):
+    root=HOME/"profiles"
+    default=root/name.replace(" ","")
+    if name in NUMBERED:
+        pointer=root/(default.name+".active")
+        if pointer.exists():
+            token=pointer.read_text(encoding="ascii").strip()
+            if not re.fullmatch("[a-f0-9]{32}",token):
+                raise ValueError("Invalid slot mapping for "+name)
+            return root/(default.name+"-"+token)
+    return default
+
+def candidate(name):
+    if name not in NUMBERED:
+        raise ValueError("Only numbered Codex slots can be replaced")
+    return HOME/"profiles"/(name.replace(" ","")+"-"+uuid.uuid4().hex)
+
+def activate(name,folder,expected,actual,others):
+    if name not in NUMBERED or not actual or expected.strip().casefold()!=actual.casefold():
+        raise ValueError("Email mismatch or unavailable. Original slot unchanged.")
+    for other,email in others.items():
+        if other in NUMBERED and other!=name and email and email.casefold()==actual.casefold():
+            raise ValueError("Already connected as "+other+". Original slot unchanged.")
+    root=HOME/"profiles"
+    prefix=name.replace(" ","")
+    if folder.parent!=root or not folder.is_dir() or not re.fullmatch(prefix+"-[a-f0-9]{32}",folder.name):
+        raise ValueError("Invalid candidate directory")
+    tmp=root/(folder.name+".tmp")
+    tmp.write_text(folder.name[-32:],encoding="ascii")
+    tmp.replace(root/(prefix+".active"))
+
+def environment(name="",override=None):
     env = {k:v for k,v in os.environ.items() if not k.upper().endswith(
         ("_API_KEY","_AUTH_TOKEN","_ACCESS_TOKEN")) and k.upper() not in
         ("GH_TOKEN","GITHUB_TOKEN","CODEX_HOME","CLAUDE_CONFIG_DIR","CLAUDECODE",
@@ -29,7 +66,7 @@ def environment(name=""):
     elif name and name!="Cursor":
         if name not in FLEET:
             raise ValueError("Unknown profile")
-        folder=HOME/"profiles"/name.replace(" ","")
+        folder=override or profile_dir(name)
         folder.mkdir(parents=True,exist_ok=True)
         if name.startswith("Codex"):
             env["CODEX_HOME"]=str(folder)
@@ -69,7 +106,7 @@ def command(name,*args):
             return [node,str(script),*args]
     return [str(path),*args]
 
-def login(name,device=False):
+def login(name,device=False,override=None):
     HOME.mkdir(parents=True,exist_ok=True)
     if device and FLEET[name]!="codex":
         raise ValueError("Device sign-in is available for Codex only")
@@ -78,7 +115,7 @@ def login(name,device=False):
         args.append("--device-auth")
     # Let the official interactive CLI render its own browser URL or code.
     # The parent watches only the exit status, never the login transcript.
-    return sp.Popen(command(name,*args),env=environment(name),cwd=HOME,
+    return sp.Popen(command(name,*args),env=environment(name,override),cwd=HOME,
                     creationflags=sp.CREATE_NEW_CONSOLE if WIN else 0)
 
 def status(name):
@@ -104,6 +141,69 @@ def status(name):
         return False,"Unable to verify Cursor session."
     return True,"Signed in"+(" · ChatGPT" if "chatgpt" in text else "")
 
+def identity(name,override=None):
+    """Read only the display email via the official CLI. No credential files are read."""
+    try:
+        with _probe_lock:
+            env=environment(name,override)
+            if FLEET[name]=="claude":
+                r=sp.run(command(name,"auth","status"),env=env,cwd=HOME,timeout=12,
+                    capture_output=True,stdin=sp.DEVNULL,creationflags=NO_WINDOW)
+                return clean_email(json.loads(r.stdout).get("email")) if not r.returncode else ""
+            if FLEET[name]!="codex":
+                return ""
+            with sp.Popen(command(name,"app-server"),env=env,cwd=HOME,stdin=sp.PIPE,
+                          stdout=sp.PIPE,stderr=sp.DEVNULL,creationflags=NO_WINDOW) as p:
+                timer=threading.Timer(12,p.kill)
+                timer.daemon=True
+                timer.start()
+                try:
+                    def rpc(data):
+                        p.stdin.write(json.dumps(data).encode()+b"\n")
+                        p.stdin.flush()
+                        if "id" in data:
+                            for line in p.stdout:
+                                msg=json.loads(line)
+                                if msg.get("id")==data["id"] and "method" not in msg:
+                                    return msg.get("result") or {}
+                            raise RuntimeError("No response")
+                    rpc({"id":1,"method":"initialize","params":{"clientInfo":{
+                         "name":"indus_overmind","title":"OVERMIND","version":"1.0"},"capabilities":None}})
+                    rpc({"method":"initialized"})
+                    result=rpc({"id":2,"method":"account/read","params":{"refreshToken":False}})
+                    return clean_email((result.get("account") or {}).get("email"))
+                finally:
+                    timer.cancel()
+                    if p.poll() is None:
+                        p.kill()
+    except (OSError,ValueError,RuntimeError,sp.SubprocessError,AttributeError):
+        return ""
+
+def clean_email(value):
+    if isinstance(value,str) and re.fullmatch(r"[^@\s]+@[^@\s]+",value.strip()):
+        return value.strip()
+    return ""
+
+def duplicate(name,email,others):
+    if not email:
+        return ""
+    return next((n for n in FLEET if n!=name and FLEET[n]==FLEET[name] and
+                 (others.get(n) or "").casefold()==email.casefold()),"")
+
+def scan_numbered(exclude):
+    result={}
+    for n in NUMBERED:
+        if n==exclude:
+            continue
+        ok,msg=status(n)
+        if not ok and msg=="Signed out":
+            continue
+        email=identity(n) if ok else ""
+        if not email:
+            raise ValueError("Cannot verify "+n+". Check that profile first. Original slot unchanged.")
+        result[n]=email
+    return result
+
 def console():
     print("INDUS OVERMIND | Connect a subscription")
     names=list(FLEET)
@@ -118,7 +218,8 @@ def console():
         name=names[int(choice)-1]
         try:
             print(name,executable(name))
-            print(status(name)[1])
+            ok,detail=status(name)
+            print(detail,identity(name) if ok else "")
             action=input("B = browser login, D = Codex device login, Enter = back: ").lower().strip()
             if action not in ("b","d"):
                 continue
@@ -128,7 +229,22 @@ def console():
             args=["auth","login"] if FLEET[name]=="claude" else ["login"]
             if action=="d":
                 args.append("--device-auth")
-            sp.run(command(name,*args),cwd=HOME,env=environment(name))
+            folder=None
+            if name in NUMBERED:
+                expected=input("Exact ChatGPT email intended for "+name+": ").strip()
+                if not clean_email(expected):
+                    print("No valid email. Original slot unchanged.")
+                    continue
+                folder=candidate(name)
+            try:
+                sp.run(command(name,*args),cwd=HOME,env=environment(name,folder),check=True)
+                if folder:
+                    actual=identity(name,folder)
+                    print("Provider email:",actual or "Unavailable")
+                    activate(name,folder,expected,actual,scan_numbered(name))
+            finally:
+                if folder and folder.is_dir() and profile_dir(name)!=folder:
+                    shutil.rmtree(folder)
             print(name,status(name)[1])
         except Exception as exc:
             print(exc)

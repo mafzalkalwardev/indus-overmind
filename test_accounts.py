@@ -85,7 +85,7 @@ class Accounts(unittest.TestCase):
             finally:
                 root.destroy()
         root.after(100,inspect)
-        with patch.object(ui,"HOME",self.home),patch.object(ui.tk,"Tk",return_value=root),patch.object(ui,"executable",return_value="mock"),patch.object(ui,"status",return_value=(True,"Signed in")):
+        with patch.object(ui,"HOME",self.home),patch.object(ui.tk,"Tk",return_value=root),patch.object(ui,"executable",return_value="mock"),patch.object(ui,"identity",return_value=""),patch.object(ui,"status",return_value=(True,"Signed in")):
             ui.main()
         if failures:
             raise failures[0]
@@ -100,3 +100,32 @@ class Accounts(unittest.TestCase):
                         'echo Logged in using ChatGPT 1>&2\nexit /b 0\n')
         with patch.object(a,"executable",return_value=str(shim)):
             self.assertTrue(a.status("Codex 1")[0])
+
+    def test_replace_slot(self):
+        original=a.environment("Codex 2")["CODEX_HOME"]
+        folder=a.candidate("Codex 2")
+        folder.mkdir()
+        for actual,others in [("",{}),("wrong@example.com",{}),("new@example.com",{"Codex 1":"NEW@example.com"})]:
+            with self.assertRaises(ValueError):
+                a.activate("Codex 2",folder,"new@example.com",actual,others)
+            self.assertEqual(a.environment("Codex 2")["CODEX_HOME"],original)
+        a.activate("Codex 2",folder,"new@example.com","New@example.com",{})
+        self.assertEqual(a.environment("Codex 2")["CODEX_HOME"],str(folder))
+        self.assertTrue(Path(original).exists())
+
+    def test_duplicate(self):
+        self.assertEqual(a.duplicate("Codex 1","a@example.com",{"Codex 2":"A@example.com"}),"Codex 2")
+        self.assertFalse(a.duplicate("Codex 1","a@example.com",{"Claude Pro":"a@example.com"}))
+        self.assertFalse(a.duplicate("Codex 1","",{}))
+
+    def test_rpc(self):
+        import sys
+        script="""import json,sys
+for line in sys.stdin:
+    msg=json.loads(line)
+    if 'id' in msg:
+        data={'account':{'email':'example@example.com'}} if msg['method']=='account/read' and not msg['params']['refreshToken'] else {}
+        print(json.dumps({'id':msg['id'],'result':data}),flush=True)
+"""
+        with patch.object(a,"command",return_value=[sys.executable,"-c",script]):
+            self.assertEqual(a.identity("Codex 1"),"example@example.com")
