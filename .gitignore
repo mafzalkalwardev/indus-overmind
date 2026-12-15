@@ -1,0 +1,7 @@
+__pycache__/
+.codex/
+dist/
+build/
+*.spec
+.env*
+*.zip
