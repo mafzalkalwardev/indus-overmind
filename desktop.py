@@ -271,7 +271,9 @@ def main():
     send=btn(actions,"Send  ↑",launch,True,"right")
     btn(actions,"Stop",lambda:active and active.stop.set(),side="right")
     prompt.bind("<Return>",lambda e:(launch(),"break")[1] if not e.state&1 else None)
+    poll_timer=None
     def poll():
+        nonlocal poll_timer
         nonlocal busy,signing
         while not events.empty():
             item=events.get()
@@ -312,7 +314,8 @@ def main():
                     show("OVERMIND",item[1])
             else:
                 messagebox.showinfo(*item)
-        w.after(180,poll)
+        if w.winfo_exists():
+            poll_timer=w.after(180,poll)
     def close():
         if busy:
             active.stop.set()
@@ -322,6 +325,10 @@ def main():
     w.protocol("WM_DELETE_WINDOW",close)
     reset()
     prompt.focus_set()
+    def cancel_poll(event):
+        if event.widget is w and poll_timer is not None:
+            w.after_cancel(poll_timer)
+    w.bind("<Destroy>",cancel_poll,add="+")
     poll()
     w.mainloop()
 

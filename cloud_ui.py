@@ -96,7 +96,9 @@ def window(parent,primary,home=HOME):
                     store.db.close()
             q.put(outcome)
         threading.Thread(target=worker,daemon=True).start()
+    poll_timer=None
     def poll():
+        nonlocal poll_timer
         nonlocal working
         if not q.empty():
             ok,msg=q.get()
@@ -112,7 +114,8 @@ def window(parent,primary,home=HOME):
             else:
                 messagebox.showerror("Cloud & history",msg,parent=w)
             note.set(msg[:160])
-        w.after(160,poll)
+        if w.winfo_exists():
+            poll_timer=w.after(160,poll)
     def load():
         if working:
             return
@@ -207,5 +210,9 @@ def window(parent,primary,home=HOME):
     w.bind("<Destroy>",release,add="+")
     w.protocol("WM_DELETE_WINDOW",close)
     begin(lambda store:store.index_runs() or "History loaded · Search by provider, profile or message.")
+    def cancel_poll(event):
+        if event.widget is w and poll_timer is not None:
+            w.after_cancel(poll_timer)
+    w.bind("<Destroy>",cancel_poll,add="+")
     poll()
     return w
