@@ -40,3 +40,9 @@ Use Import for ChatGPT or Claude ZIP exports containing conversations.json or nu
 Open Accounts and wait for profile checks. Codex local is the existing CLI account and can match a numbered slot. For four accounts, use only Codex 1–4. Keep one correct row for each email. On an incorrect row, click Device code, enter the email you intend to use in that slot, then authorize that account in its own browser profile. Confirm the email in the browser before approval. Never share a code.
 
 Numbered sign-ins use a fresh directory and only switch the slot after the Codex app-server reports the intended email and checks the other numbered profiles. Old profile folders remain on this PC and can still contain credentials. Neither overwriting nor signing out of the existing session is required. The app compares emails case-insensitively, not aliases or billing identities. If the CLI cannot report an email, update the official Codex CLI. A multi-Codex build stops when selected identities match or cannot be verified. Single-account use of an existing login is still available.
+
+### Recover after "Provider returned no email"
+
+Close the earlier warning. On the affected numbered row, wait for checks to finish and click **Recover**. Enter the exact email intended for that row. This rechecks the most recent eligible inactive attempt in that slot, without a new browser login. If the attempt was partially removed by an older build, signed out, or has the wrong email, choose **Device code** on that row and authorize the intended account. Connect.cmd also offers R for recovery.
+
+A login can be signed in without an available email. OVERMIND retries verification and leaves the active slot unchanged on failure. Inactive profiles remain private on disk, including failed attempts which may contain credentials. Never share the profiles directory or device codes.

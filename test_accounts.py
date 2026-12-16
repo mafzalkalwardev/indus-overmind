@@ -77,6 +77,7 @@ class Accounts(unittest.TestCase):
                 root.update_idletasks()
                 labels=[x["text"] for x in buttons(root)]
                 self.assertEqual(labels.count("Device code"),5)
+                self.assertEqual(labels.count("Recover"),4)
                 self.assertEqual(labels.count("Sign in"),8)
                 next(x for x in buttons(root) if x["text"]=="Use").invoke()
                 self.assertEqual(ui.json.loads((self.home/"preferences.json").read_text())["primary"],a.LOCAL)
@@ -129,3 +130,37 @@ for line in sys.stdin:
 """
         with patch.object(a,"command",return_value=[sys.executable,"-c",script]):
             self.assertEqual(a.identity("Codex 1"),"example@example.com")
+
+    @patch("accounts.time.sleep")
+    @patch("accounts.scan_numbered",return_value={})
+    @patch("accounts.identity",side_effect=["","real@example.com"])
+    @patch("accounts.status",return_value=(True,"Signed in"))
+    def test_recover_after_missing_email(self,status,identity,scan,sleep):
+        name="Codex 3"
+        folder=a.candidate(name)
+        folder.mkdir(parents=True)
+        self.assertIsNone(a.recoverable("Codex 2"))
+        a.finish_login(name,a.recoverable(name),"real@example.com")
+        self.assertEqual(a.profile_dir(name),folder)
+        self.assertIsNone(a.recoverable(name))
+        self.assertEqual(identity.call_count,2)
+        status.assert_called_with(name,folder)
+
+    @patch("accounts.time.sleep")
+    @patch("accounts.status",return_value=(True,"Signed in"))
+    def test_retry_keeps_both_profiles(self,status,sleep):
+        name="Codex 3"
+        old=Path(a.environment(name)["CODEX_HOME"])
+        folder=a.candidate(name)
+        folder.mkdir()
+        for email in ("","different@example.com","real@example.com"):
+            with patch.object(a,"identity",return_value=email),patch.object(
+                    a,"scan_numbered",return_value={"Codex 2":"real@example.com"}):
+                with self.assertRaises(ValueError):
+                    a.finish_login(name,folder,"real@example.com")
+            self.assertEqual(a.profile_dir(name),old)
+            self.assertEqual(a.recoverable(name),folder)
+
+    def test_no_saved_attempt(self):
+        with self.assertRaisesRegex(ValueError,"Device code"):
+            a.finish_login("Codex 3",None,"real@example.com")

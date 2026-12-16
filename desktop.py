@@ -2,7 +2,7 @@
 import json, os, queue, threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
-from accounts import clean_email, profile_dir, NUMBERED, identity, duplicate, candidate, activate, scan_numbered
+from accounts import clean_email, recoverable, finish_login, NUMBERED, identity, duplicate, candidate
 from engine import Mission
 from accounts import HOME, FLEET, INSTALL, executable, login, status
 
@@ -115,7 +115,7 @@ def main():
             events.put(("status",n,ok,info,email))
         threading.Thread(target=run,daemon=True).start()
 
-    def connect(n,device=False):
+    def connect(n,device=False,recover=False):
         nonlocal signing
         if signing or busy:
             messagebox.showinfo("Accounts","Finish the current sign-in or mission first.",parent=panel)
@@ -126,7 +126,7 @@ def main():
             cli=executable(n)
             note=("Use the link and one-time code in the new Codex window. Keep the code private."
                   if device else "Complete sign-in in the new terminal or browser. Keep the terminal open.")
-            if not messagebox.askokcancel("Connect "+n,cli+"\n\n"+note+
+            if not recover and not messagebox.askokcancel("Connect "+n,cli+"\n\n"+note+
                 "\n\nVerify the correct account in your browser. Use a subscription login.",parent=panel):
                 return
             expected=""
@@ -145,30 +145,21 @@ def main():
                     if other!=n and identities.get(other,"").casefold()==expected.strip().casefold():
                         messagebox.showwarning(n,"That email is already in "+other+". Choose a different email.",parent=panel)
                         return
-                folder=candidate(n)
-            proc=login(n,device,folder)
+                folder=recoverable(n) if recover else candidate(n)
+            proc=None if recover else login(n,device,folder)
             signing=n
-            account_labels[n].configure(text="Waiting for provider…",fg=MINT)
+            account_labels[n].configure(text="Verifying…" if recover else "Waiting for provider…",fg=MINT)
             def wait():
                 error=""
                 try:
-                    if proc.wait():
+                    if proc and proc.wait():
                         raise ValueError("Login did not complete. Try Device code or update the CLI.")
-                    if folder:
+                    if n in NUMBERED:
+                        events.put(("verifying",n))
                         with scan_lock:
-                            actual=identity(n,folder)
-                            if not actual or actual.casefold()!=expected.strip().casefold():
-                                raise ValueError("Provider returned "+(actual or "no email")+
-                                    ". Original slot unchanged. Try Device code in a separate browser profile.")
-                            activate(n,folder,expected,actual,scan_numbered(n))
+                            finish_login(n,folder,expected)
                 except Exception as e:
                     error=str(e)
-                    if folder and folder.is_dir() and profile_dir(n)!=folder:
-                        import shutil
-                        try:
-                            shutil.rmtree(folder)
-                        except OSError:
-                            error+=" Temporary profile remains at "+str(folder)
                 events.put(("login",n,error))
             threading.Thread(target=wait,daemon=True).start()
         except Exception as e:
@@ -184,7 +175,7 @@ def main():
         panel.transient(w)
         label(panel,"   Connect accounts",15,FG)
         label(panel,"   Codex local mirrors your usual CLI login. Use slots 1–4 for four distinct accounts.",10)
-        label(panel,"   Wait for the email checks. To fix a repeated slot, click Device code on that row.",9)
+        label(panel,"   Wait for checks. Recover retries the latest saved login. Device code starts a fresh login.",9)
         for n in FLEET:
             bar=row(panel,padx=12,pady=4)
             tk.Label(bar,text=n,width=14,anchor="w",bg=BG,fg=FG).pack(side="left")
@@ -194,6 +185,8 @@ def main():
                 executable(n)
                 btn(bar,"Use",lambda n=n:use(n),side="right")
                 btn(bar,"Check",lambda n=n:inspect(n),side="right")
+                if n in NUMBERED:
+                    btn(bar,"Recover",lambda n=n:connect(n,recover=True),side="right")
                 if n in selected:
                     btn(bar,"Device code",lambda n=n:connect(n,True),side="right")
                 btn(bar,"Sign in",lambda n=n:connect(n),side="right")
@@ -342,13 +335,16 @@ def main():
             if isinstance(item,str):
                 if not item.startswith("BASE  /"):
                     show("OVERMIND",item)
+            elif item[0]=="verifying":
+                if panel and panel.winfo_exists():
+                    account_labels[item[1]].configure(text="Verifying…")
             elif item[0]=="login":
                 _,n,error=item
                 signing=None
                 accounts()
+                inspect(n)
                 if error:
                     messagebox.showwarning(n,error,parent=panel)
-                inspect(n)
             elif item[0]=="status":
                 _,n,ok,info,email=item
                 checking.discard(n)

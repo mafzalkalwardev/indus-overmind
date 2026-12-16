@@ -2,6 +2,7 @@
 import os
 import json
 import threading
+import time
 import uuid
 from pathlib import Path
 import re
@@ -118,12 +119,12 @@ def login(name,device=False,override=None):
     return sp.Popen(command(name,*args),env=environment(name,override),cwd=HOME,
                     creationflags=sp.CREATE_NEW_CONSOLE if WIN else 0)
 
-def status(name):
+def status(name,override=None):
     HOME.mkdir(parents=True,exist_ok=True)
     tool=FLEET[name]
     args={"codex":["login","status"],"claude":["auth","status","--text"],"agent":["status"]}
     try:
-        r=sp.run(command(name,*args[tool]),cwd=HOME,env=environment(name),
+        r=sp.run(command(name,*args[tool]),cwd=HOME,env=environment(name,override),
                  capture_output=True,timeout=20,encoding="utf8",errors="replace",
                  creationflags=NO_WINDOW,stdin=sp.DEVNULL)
     except sp.TimeoutExpired:
@@ -154,7 +155,17 @@ def identity(name,override=None):
                 return ""
             with sp.Popen(command(name,"app-server"),env=env,cwd=HOME,stdin=sp.PIPE,
                           stdout=sp.PIPE,stderr=sp.DEVNULL,creationflags=NO_WINDOW) as p:
-                timer=threading.Timer(12,p.kill)
+                def terminate():
+                    if p.poll() is None:
+                        if WIN:
+                            try:
+                                sp.run(["taskkill","/PID",str(p.pid),"/T","/F"],
+                                       capture_output=True,creationflags=NO_WINDOW,timeout=4)
+                            except (OSError,sp.TimeoutExpired):
+                                pass
+                        if p.poll() is None:
+                            p.kill()
+                timer=threading.Timer(20,terminate)
                 timer.daemon=True
                 timer.start()
                 try:
@@ -163,7 +174,12 @@ def identity(name,override=None):
                         p.stdin.flush()
                         if "id" in data:
                             for line in p.stdout:
-                                msg=json.loads(line)
+                                try:
+                                    msg=json.loads(line)
+                                except ValueError:
+                                    continue
+                                if not isinstance(msg,dict):
+                                    continue
                                 if msg.get("id")==data["id"] and "method" not in msg:
                                     return msg.get("result") or {}
                             raise RuntimeError("No response")
@@ -173,9 +189,13 @@ def identity(name,override=None):
                     result=rpc({"id":2,"method":"account/read","params":{"refreshToken":False}})
                     return clean_email((result.get("account") or {}).get("email"))
                 finally:
-                    timer.cancel()
-                    if p.poll() is None:
-                        p.kill()
+                    try:
+                        p.stdin.close()
+                        p.wait(timeout=2)
+                    except (OSError,sp.TimeoutExpired):
+                        terminate()
+                    finally:
+                        timer.cancel()
     except (OSError,ValueError,RuntimeError,sp.SubprocessError,AttributeError):
         return ""
 
@@ -204,6 +224,46 @@ def scan_numbered(exclude):
         result[n]=email
     return result
 
+def recoverable(name):
+    """Only consider the latest inactive attempt for this slot. Never inspect credentials."""
+    if name not in NUMBERED:
+        return None
+    prefix=name.replace(" ","")
+    root=HOME/"profiles"
+    active=profile_dir(name)
+    marker=root/(prefix+".active")
+    since=marker.stat().st_mtime_ns if marker.exists() else 0
+    options=[d for d in root.glob(prefix+"-*")
+             if re.fullmatch(prefix+"-[a-f0-9]{32}",d.name)
+             and d!=active and d.is_dir() and not d.is_symlink()
+             and not getattr(d,"is_junction",lambda:False)()
+             and d.stat().st_mtime_ns>=since]
+    return max(options,key=lambda d:d.stat().st_mtime_ns,default=None)
+
+def finish_login(name,folder,expected):
+    if not clean_email(expected) or name not in NUMBERED:
+        raise ValueError("Enter the exact ChatGPT sign-in email.")
+    if folder is None or not folder.is_dir():
+        raise ValueError("No saved attempt found. Choose Device code for this slot.")
+    detail="Email unavailable"
+    for delay in (0,1,3):
+        if delay:
+            time.sleep(delay)
+        ok,detail=status(name,folder)
+        if not ok:
+            continue
+        actual=identity(name,folder)
+        if not actual:
+            detail="Signed in, but Codex did not report an email"
+            continue
+        if actual.casefold()!=expected.strip().casefold():
+            raise ValueError("Wrong account. Original slot unchanged. Use Device code in the intended browser profile.")
+        activate(name,folder,expected,actual,scan_numbered(name))
+        return
+    if detail=="Signed out":
+        raise ValueError("This attempt is signed out. Original slot unchanged. Choose Device code to sign in again.")
+    raise ValueError(detail+". Original slot unchanged. Retry Recover or update the Codex CLI.")
+
 def console():
     print("INDUS OVERMIND | Connect a subscription")
     names=list(FLEET)
@@ -220,7 +280,11 @@ def console():
             print(name,executable(name))
             ok,detail=status(name)
             print(detail,identity(name) if ok else "")
-            action=input("B = browser login, D = Codex device login, Enter = back: ").lower().strip()
+            action=input("B = browser, D = device login, R = recover numbered slot, Enter = back: ").lower().strip()
+            if action=="r" and name in NUMBERED:
+                finish_login(name,recoverable(name),input("Exact intended email: "))
+                print("Verified and connected",name)
+                continue
             if action not in ("b","d"):
                 continue
             if action=="d" and FLEET[name]!="codex":
@@ -236,15 +300,9 @@ def console():
                     print("No valid email. Original slot unchanged.")
                     continue
                 folder=candidate(name)
-            try:
-                sp.run(command(name,*args),cwd=HOME,env=environment(name,folder),check=True)
-                if folder:
-                    actual=identity(name,folder)
-                    print("Provider email:",actual or "Unavailable")
-                    activate(name,folder,expected,actual,scan_numbered(name))
-            finally:
-                if folder and folder.is_dir() and profile_dir(name)!=folder:
-                    shutil.rmtree(folder)
+            sp.run(command(name,*args),cwd=HOME,env=environment(name,folder),check=True)
+            if folder:
+                finish_login(name,folder,expected)
             print(name,status(name)[1])
         except Exception as exc:
             print(exc)
