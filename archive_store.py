@@ -9,7 +9,7 @@ import subprocess
 import time
 import zipfile
 from datetime import datetime
-from accounts import FLEET, HOME, NO_WINDOW, command, environment, status
+from accounts import FLEET, HOME, NO_WINDOW, command, environment, status, provider_error
 
 def timestamp(value):
     try:
@@ -180,7 +180,7 @@ def cloud(name,*args):
                      stdin=subprocess.DEVNULL,encoding="utf8",errors="replace",
                      creationflags=NO_WINDOW,timeout=90)
     if r.returncode:
-        raise RuntimeError((r.stderr or r.stdout or "Codex Cloud failed")[-600:])
+        raise provider_error(name,r.returncode,r.stdout,r.stderr)
     return r.stdout.strip()
 
 def submit(name,env,branch,prompt):

@@ -2,7 +2,7 @@
 import json, os, queue, threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
-from accounts import clean_email, recoverable, finish_login, NUMBERED, identity, duplicate, candidate
+from accounts import WorkspaceCreditsError, clean_email, recoverable, finish_login, NUMBERED, identity, duplicate, candidate
 from engine import Mission
 from accounts import HOME, FLEET, INSTALL, executable, login, status
 
@@ -68,6 +68,7 @@ def main():
         show("OVERMIND","What would you like to work on?\n\nOpen Accounts to connect Codex. Ask a question here, or open a project and choose Build.")
         return True
     panel=None
+    notice=tk.StringVar(value="")
     checking=set()
     signing=None
     account_labels={}
@@ -173,6 +174,7 @@ def main():
         panel=tk.Toplevel(w,bg=BG)
         panel.title("OVERMIND  /  Accounts")
         panel.transient(w)
+        tk.Label(panel,textvariable=notice,wraplength=720,bg=BG,fg="#f5b66e").pack(fill="x")
         label(panel,"   Connect accounts",15,FG)
         label(panel,"   Codex local mirrors your usual CLI login. Use slots 1–4 for four distinct accounts.",10)
         label(panel,"   Wait for checks. Recover retries the latest saved login. Device code starts a fresh login.",9)
@@ -318,6 +320,8 @@ def main():
                             verified[name]=email
                     active.run()
                     events.put(("finish",text))
+                except WorkspaceCreditsError as e:
+                    events.put(("credits",str(e),e.profile,text))
                 except Exception as e:
                     events.put(("error",str(e)))
             threading.Thread(target=work,daemon=True).start()
@@ -343,8 +347,7 @@ def main():
                 signing=None
                 accounts()
                 inspect(n)
-                if error:
-                    messagebox.showwarning(n,error,parent=panel)
+                notice.set(n+" · "+error if error else "")
             elif item[0]=="status":
                 _,n,ok,info,email=item
                 checking.discard(n)
@@ -358,6 +361,14 @@ def main():
                 state.configure(text=item[1]+" · check account selection")
                 show("OVERMIND",item[1]+" · "+item[2]+" · Check the account selection, then resend.")
                 accounts()
+            elif item[0]=="credits":
+                busy=False
+                send.configure(state="normal")
+                state.configure(text=item[2]+" · Workspace out of credits")
+                show("OVERMIND",item[1])
+                if not prompt.get("1.0","end").strip():
+                    prompt.insert("1.0",item[3])
+                prompt.focus_set()
             elif item[0] in ("finish","error"):
                 busy=False
                 send.configure(state="normal")

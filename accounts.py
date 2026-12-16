@@ -307,5 +307,27 @@ def console():
         except Exception as exc:
             print(exc)
 
+
+class WorkspaceCreditsError(RuntimeError):
+    def __init__(self,name):
+        self.profile=name
+        super().__init__(name+" · Workspace out of credits. Check this workspace’s allowance "
+                         "with its owner, or select another authorized workspace in Accounts → Use.")
+
+def provider_error(name,code,out,err):
+    """Only expose known failure categories. CLI transcripts may contain user data."""
+    raw=(err or out).casefold()
+    if "workspace is out of credits" in raw or "workspace out of credits" in raw:
+        return WorkspaceCreditsError(name)
+    if "usage limit" in raw or "rate limit" in raw:
+        return RuntimeError(name+" · Usage limit reached. Check provider usage and retry later.")
+    if "not logged in" in raw or "unauthorized" in raw or "authentication required" in raw:
+        return RuntimeError(name+" · Sign-in required. Open Accounts and check this profile.")
+    if "connection refused" in raw or "timed out" in raw:
+        return RuntimeError(name+" · Connection failed. Check your network and retry.")
+    if code==0:
+        return RuntimeError(name+" · No reply returned by the CLI.")
+    return RuntimeError(f"{name} · CLI failed (exit {code}). Check CLI version and provider status.")
+
 if __name__=="__main__":
     console()

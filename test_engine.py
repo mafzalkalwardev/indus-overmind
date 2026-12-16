@@ -107,3 +107,28 @@ class Tests(unittest.TestCase):
         for n in ("Claude Pro","Claude Ultra","Cursor"):
             with self.assertRaises(ValueError):
                 Mission.ask(self.m,n,self.root,"Implement",True)
+
+    def test_credit_error_is_private_and_not_retried(self):
+        from accounts import WorkspaceCreditsError
+        from unittest.mock import patch
+        events=[]
+        m=Mission("","hello",["Codex 1"],[],events.append,self.base,chat=True)
+        raw="session id: private-id\nMission: hello\nERROR: Your workspace is out of credits.\n"*2
+        with patch("engine.command",return_value=["dummy"]),patch.object(m,"process",return_value=(1,"",raw)) as proc:
+            with self.assertRaises(WorkspaceCreditsError) as raised:
+                m.run()
+        proc.assert_called_once()
+        self.assertEqual(events,[])
+        self.assertEqual(raised.exception.profile,"Codex 1")
+        journal=(m.folder/"journal.txt").read_text(encoding="utf8")
+        self.assertEqual(journal.count("hello"),1)
+        self.assertEqual(journal.count("out of credits"),1)
+        self.assertNotIn("private-id",journal)
+
+    def test_ask_one_response(self):
+        from unittest.mock import patch
+        events=[]
+        m=Mission("","hello",["Codex 1"],[],events.append,self.base,chat=True)
+        with patch("engine.command",return_value=["dummy"]),patch.object(m,"process",return_value=(0,"Hi","")):
+            m.run()
+        self.assertEqual(events,["Codex 1  ·  Hi"])

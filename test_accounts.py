@@ -164,3 +164,39 @@ for line in sys.stdin:
     def test_no_saved_attempt(self):
         with self.assertRaisesRegex(ValueError,"Device code"):
             a.finish_login("Codex 3",None,"real@example.com")
+
+    @unittest.skipUnless(os.name=="nt" or os.getenv("DISPLAY"),"Requires a graphical desktop")
+    def test_credit_dialog(self):
+        import desktop as ui
+        root=ui.tk.Tk()
+        failures=[]
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+        def check():
+            try:
+                texts=[x for x in widgets(root) if isinstance(x,ui.tk.Text)]
+                prompt=next(x for x in texts if x["state"]=="normal")
+                feed=next(x for x in texts if x["state"]=="disabled")
+                prompt.insert("1.0","hello")
+                next(x for x in widgets(root) if isinstance(x,ui.tk.Button) and x["text"].startswith("Send")).invoke()
+                def verify():
+                    try:
+                        result=feed.get("1.0","end")
+                        self.assertEqual(result.count("hello"),1)
+                        self.assertEqual(result.count("Workspace out of credits"),1)
+                        self.assertEqual(prompt.get("1.0","end-1c"),"hello")
+                    except BaseException as e:
+                        failures.append(e)
+                    finally:
+                        root.destroy()
+                root.after(900,verify)
+            except BaseException as e:
+                failures.append(e)
+                root.destroy()
+        root.after(100,check)
+        with patch.object(ui,"HOME",self.home),patch.object(ui.tk,"Tk",return_value=root),patch.object(ui,"executable",return_value="mock"),patch.object(ui,"status",return_value=(True,"Signed in")),patch.object(ui.messagebox,"askokcancel",return_value=True),patch.object(ui.Mission,"run",side_effect=a.WorkspaceCreditsError("Codex 1")):
+            ui.main()
+        if failures:
+            raise failures[0]
