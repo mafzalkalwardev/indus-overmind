@@ -314,13 +314,18 @@ class WorkspaceCreditsError(RuntimeError):
         super().__init__(name+" · Workspace out of credits. Check this workspace’s allowance "
                          "with its owner, or select another authorized workspace in Accounts → Use.")
 
+class UsageLimitError(WorkspaceCreditsError):
+    def __init__(self,name):
+        self.profile=name
+        RuntimeError.__init__(self,name+" · Usage limit reached. Your draft is saved. Check your provider allowance before retrying.")
+
 def provider_error(name,code,out,err):
     """Only expose known failure categories. CLI transcripts may contain user data."""
     raw=(err or out).casefold()
     if "workspace is out of credits" in raw or "workspace out of credits" in raw:
         return WorkspaceCreditsError(name)
-    if "usage limit" in raw or "rate limit" in raw:
-        return RuntimeError(name+" · Usage limit reached. Check provider usage and retry later.")
+    if any(s in raw for s in ("usage limit","rate limit","usage_limit","rate_limit")):
+        return UsageLimitError(name)
     if "not logged in" in raw or "unauthorized" in raw or "authentication required" in raw:
         return RuntimeError(name+" · Sign-in required. Open Accounts and check this profile.")
     if "connection refused" in raw or "timed out" in raw:

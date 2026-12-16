@@ -186,6 +186,9 @@ for line in sys.stdin:
                         result=feed.get("1.0","end")
                         self.assertEqual(result.count("hello"),1)
                         self.assertEqual(result.count("Workspace out of credits"),1)
+                        picker=next(x for x in widgets(root) if isinstance(x,ui.tk.OptionMenu) and x["text"]=="Codex 1")
+                        picker["menu"].invoke(1)
+                        self.assertEqual(picker["text"],"Codex 2")
                         self.assertEqual(prompt.get("1.0","end-1c"),"hello")
                     except BaseException as e:
                         failures.append(e)

@@ -23,6 +23,9 @@ class Mission:
         self.cursor=cursor
         self.chat=chat
         self.answer=""
+        self.plan_only=False
+        self.model=""
+        self.effort="default"
         self.check=check
         self.emit=emit
         self.stop=threading.Event()
@@ -94,6 +97,12 @@ class Mission:
         tool=FLEET[name]
         if tool=="codex":
             args=["exec",*(["--skip-git-repo-check"] if self.chat else []),"--sandbox","workspace-write" if edit else "read-only","-"]
+            if self.model:
+                if not __import__("re").fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}",self.model):
+                    raise ValueError("Invalid model name")
+                args[-1:-1]=["--model",self.model]
+            if self.effort in ("low","medium","high","xhigh"):
+                args[-1:-1]=["-c","model_reasoning_effort="+self.effort]
         elif tool=="claude":
             args=["-p","--permission-mode","plan","--tools","Read,Glob,Grep"]
         else:
@@ -128,7 +137,7 @@ class Mission:
     def run(self):
         self.folder.mkdir(parents=True)
         try:
-            source=("Ask" if self.chat else "Build")+" · "+", ".join(
+            source=("Plan" if self.plan_only else "Ask" if self.chat else "Build")+" · "+", ".join(
                 ([self.planner] if self.planner and not self.chat else [])+
                 (self.team[:1] if self.chat else self.team)+(["Cursor"] if self.cursor and not self.chat else []))
             prompt=getattr(self,"current_prompt",self.goal)
@@ -149,7 +158,9 @@ class Mission:
             path=self.root or self.folder
             if not path.is_dir():
                 raise ValueError("Project folder not found. Choose another folder or use Clear.")
-            self.ask(self.team[0],path,"Answer the question in read-only mode. Do not edit anything.")
+            instruction=("Plan the work. Give steps, affected files, risks and tests. Do not edit anything."
+                         if self.plan_only else "Answer the question in read-only mode. Do not edit anything.")
+            self.ask(self.team[0],path,instruction)
             return
         if not self.root:
             raise ValueError("Select a Git project for Build")
